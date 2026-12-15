@@ -1,0 +1,6 @@
+Model,exponent k (train time),exponent k (infer time),exponent k (train energy)
+DT,1.21,0.08,1.26
+KNN,0.63,0.67,0.46
+LR,1.14,0.02,1.14
+RF,0.98,0.26,0.98
+SVM,2.33,0.95,2.33

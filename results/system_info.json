@@ -1,0 +1,38 @@
+{
+  "os": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.7",
+  "cpu": "Intel64 Family 6 Model 186 Stepping 2, GenuineIntel",
+  "cores_physical": 10,
+  "cores_logical": 16,
+  "ram_gb": 15.7,
+  "gpu": "none used (CPU-only experiments)",
+  "sklearn": "1.8.0",
+  "numpy": "2.4.2",
+  "pandas": "2.3.3",
+  "psutil": "7.2.2",
+  "codecarbon": "3.3.3",
+  "dataset": {
+    "name": "adult",
+    "openml_id": 1590,
+    "n_samples": 48842,
+    "n_features": 14,
+    "n_classes": 2,
+    "class_balance": [
+      37155,
+      11687
+    ]
+  },
+  "args": {
+    "dataset": "adult",
+    "models": "svm",
+    "fractions": "0.1,0.25,0.5,0.75,1.0",
+    "repeats": 5,
+    "seed": 42,
+    "threads": 1,
+    "tdp": 28.0,
+    "idle_power": 5.0,
+    "codecarbon": true,
+    "auc": false,
+    "out": "results"
+  }
+}
