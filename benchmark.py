@@ -7,18 +7,27 @@ Measures, for every (model, training-data fraction, repeat):
   * energy during fit / predict               (CodeCarbon if available + a CPU-time based estimate)
   * Accuracy, Precision, Recall, F1 (+ optional ROC-AUC)
 
-Results are appended to results/raw_results.csv (the script is resumable).
+Results are stored in a resumable experiment directory.
 
 Usage examples:
-  python benchmark.py                                   # Adult dataset (OpenML), 5 repeats
-  python benchmark.py --dataset synthetic --repeats 2   # quick smoke test, no download
-  python benchmark.py --dataset openml:1590 --models lr,knn,rf
+  python benchmark.py --tdp 28 --out runs/production/adult
+  python benchmark.py --dataset synthetic --models lr --repeats 1 --out runs/development/smoke
 """
-import argparse, gc, json, os, platform, threading, time, warnings
+import ast
+import gc
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import threading
+import time
+import warnings
+from importlib import metadata
+
 import numpy as np
 import pandas as pd
 import psutil
-import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.datasets import fetch_openml, make_classification
 from sklearn.impute import SimpleImputer
@@ -32,7 +41,10 @@ from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier
-from threadpoolctl import threadpool_limits
+from threadpoolctl import threadpool_info, threadpool_limits
+
+from benchmark_run import (MEASUREMENT_PROTOCOL_VERSION, MODEL_NAMES, ROOT,
+                           Experiment, ExperimentError, parse_args)
 
 try:
     from codecarbon import EmissionsTracker
@@ -40,6 +52,13 @@ except Exception:  # codecarbon not installed
     EmissionsTracker = None
 
 warnings.filterwarnings("ignore")
+
+CODECARBON_OPTIONS = {
+    "measure_power_secs": 1,
+    "save_to_file": False,
+    "log_level": "error",
+    "allow_multiple_runs": True,
+}
 
 
 # ----------------------------------------------------------------------------- data
@@ -50,16 +69,23 @@ def load_data(name):
                                    n_redundant=5, n_classes=2, flip_y=0.03,
                                    class_sep=1.0, random_state=0)
         X = pd.DataFrame(X, columns=[f"f{i}" for i in range(X.shape[1])])
-        desc = {"name": "synthetic make_classification"}
+        desc = {"name": "synthetic make_classification", "openml_id": None}
     else:
         data_id = 1590 if name == "adult" else int(name.split(":")[1])
         ds = fetch_openml(data_id=data_id, as_frame=True, parser="auto")
         X, y = ds.data, ds.target
         desc = {"name": ds.details.get("name", str(data_id)), "openml_id": data_id}
-    y = LabelEncoder().fit_transform(y.astype(str) if hasattr(y, "astype") else y)
+    encoder = LabelEncoder()
+    y = encoder.fit_transform(y.astype(str) if hasattr(y, "astype") else y)
     desc.update(n_samples=len(X), n_features=X.shape[1], n_classes=int(len(np.unique(y))),
-                class_balance=np.bincount(y).tolist())
-    return X.reset_index(drop=True), np.asarray(y), desc
+                class_balance=np.bincount(y).tolist(),
+                target_mapping={str(label): i for i, label in enumerate(encoder.classes_)})
+    X = X.reset_index(drop=True)
+    fingerprint = hashlib.sha256(pd.util.hash_pandas_object(X, index=True).to_numpy(dtype="<u8").tobytes())
+    fingerprint.update(np.asarray(y, dtype="<i8").tobytes())
+    fingerprint.update(json.dumps(list(zip(map(str, X.columns), map(str, X.dtypes)))).encode("utf-8"))
+    desc["data_fingerprint_sha256"] = fingerprint.hexdigest()
+    return X, np.asarray(y), desc
 
 
 def build_preprocessor(X):
@@ -107,8 +133,7 @@ class Meter:
         self.tracker = None
         if self.args.codecarbon and EmissionsTracker is not None:
             try:
-                self.tracker = EmissionsTracker(measure_power_secs=1, save_to_file=False,
-                                                log_level="error", allow_multiple_runs=True)
+                self.tracker = EmissionsTracker(**CODECARBON_OPTIONS)
                 self.tracker.start()
             except Exception:
                 self.tracker = None
@@ -142,110 +167,176 @@ class Meter:
 
 
 # ----------------------------------------------------------------------------- main
-def system_info():
-    info = {
-        "os": platform.platform(), "python": platform.python_version(),
-        "cpu": platform.processor(), "cores_physical": psutil.cpu_count(logical=False),
-        "cores_logical": psutil.cpu_count(), "ram_gb": round(psutil.virtual_memory().total / 2**30, 1),
-        "gpu": "none used (CPU-only experiments)", "sklearn": sklearn.__version__,
-        "numpy": np.__version__, "pandas": pd.__version__, "psutil": psutil.__version__,
+def installed_versions():
+    versions = {}
+    for package in ("numpy", "pandas", "scikit-learn", "psutil", "threadpoolctl",
+                    "scipy", "joblib", "codecarbon", "matplotlib", "jinja2"):
+        try:
+            versions[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            versions[package] = None
+    return versions
+
+
+def measurement_source_sha256(source):
+    names = {"load_data", "build_preprocessor", "make_model", "Meter", "warm_up", "measure_models"}
+    definitions = {node.name: node for node in ast.parse(source).body if getattr(node, "name", None) in names}
+    for node in definitions.values():
+        if ast.get_docstring(node) is not None:
+            node.body.pop(0)
+    measurement_code = "\n".join(ast.dump(definitions[name]) for name in sorted(names))
+    return hashlib.sha256(measurement_code.encode("utf-8")).hexdigest()
+
+
+def experiment_configuration(args, versions):
+    return {
+        "measurement_protocol_version": MEASUREMENT_PROTOCOL_VERSION,
+        "measurement_source_sha256": measurement_source_sha256((ROOT / "benchmark.py").read_text(encoding="utf-8")),
+        "dataset": args.dataset,
+        "base_seed": args.seed,
+        "repeats": args.repeats,
+        "seed_policy": "base_seed + zero-based repeat; shared stratified 80/20 split and stratified subsampling",
+        "fractions": list(args.fractions),
+        "model_configurations": {
+            key: make_model(key, args.seed).get_params() for key in MODEL_NAMES
+        },
+        "threads": args.threads,
+        "tdp_w": args.tdp,
+        "idle_power_w": args.idle_power,
+        "auc": args.auc,
+        "codecarbon": {
+            "requested": args.codecarbon,
+            "tracker_importable": args.codecarbon and EmissionsTracker is not None,
+            "options": CODECARBON_OPTIONS,
+        },
+        "preprocessing": {
+            "fit_on": "full training partition before subsampling, once per repeat",
+            "timed": False,
+            "numeric": "median imputation and StandardScaler",
+            "categorical": "most-frequent imputation and dense one-hot encoding; ignore unknown categories",
+        },
+        "hardware": {
+            "host_name_sha256": hashlib.sha256(platform.node().encode("utf-8")).hexdigest(),
+            "os": platform.platform(),
+            "architecture": platform.machine(),
+            "cpu": platform.processor(),
+            "cores_physical": psutil.cpu_count(logical=False),
+            "cores_logical": psutil.cpu_count(),
+            "ram_bytes": psutil.virtual_memory().total,
+            "gpu": "none used (CPU-only benchmark)",
+        },
+        "python": platform.python_version(),
+        "dependency_versions": {
+            name: version for name, version in versions.items()
+            if name not in ("matplotlib", "jinja2") and (args.codecarbon or name != "codecarbon")
+        },
     }
-    try:
-        import codecarbon; info["codecarbon"] = codecarbon.__version__
-    except Exception:
-        info["codecarbon"] = "not installed"
-    return info
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="adult", help="adult | synthetic | openml:<id>")
-    ap.add_argument("--models", default="lr,knn,dt,rf,svm")
-    ap.add_argument("--fractions", default="0.1,0.25,0.5,0.75,1.0")
-    ap.add_argument("--repeats", type=int, default=5)
-    ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--threads", type=int, default=1, help="BLAS/OpenMP threads (1 = fair comparison)")
-    ap.add_argument("--tdp", type=float, default=45.0, help="CPU TDP in watts (for energy estimate)")
-    ap.add_argument("--idle-power", type=float, default=5.0, help="idle CPU power in watts")
-    ap.add_argument("--no-codecarbon", dest="codecarbon", action="store_false")
-    ap.add_argument("--auc", action="store_true", help="also compute ROC-AUC (untimed)")
-    ap.add_argument("--out", default="results")
-    args = ap.parse_args()
+def git_info():
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    for variable in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(variable, None)
 
-    os.makedirs(args.out, exist_ok=True)
-    raw_path = os.path.join(args.out, "raw_results.csv")
-    done = set()
-    if os.path.exists(raw_path):
-        old = pd.read_csv(raw_path)
-        done = set(zip(old.model, old.fraction, old.repeat))
+    def read(*args):
+        try:
+            return subprocess.run(
+                ["git", "-C", str(ROOT), *args], check=True, capture_output=True,
+                env=env,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
 
+    commit = read("rev-parse", "HEAD")
+    status = read("status", "--porcelain", "--untracked-files=normal")
+    return {
+        "commit": commit.decode("ascii") if commit else None,
+        "dirty": None if status is None else bool(status),
+    }
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    versions = installed_versions()
+    experiment = Experiment(args.out, experiment_configuration(args, versions))
+    manifest = experiment.check()
+    if manifest is not None:
+        experiment.completed_keys(manifest)
     X, y, desc = load_data(args.dataset)
-    info = system_info(); info["dataset"] = desc; info["args"] = vars(args)
-    json.dump(info, open(os.path.join(args.out, "system_info.json"), "w"), indent=2)
     print(json.dumps(desc, indent=2))
 
-    models = args.models.split(",")
-    fractions = [float(f) for f in args.fractions.split(",")]
-    avg = "binary" if desc["n_classes"] == 2 else "macro"
-
     with threadpool_limits(limits=args.threads):
-        # warm-up so that import / JIT / cache effects do not hit the first measurement
-        Xw = np.random.RandomState(0).randn(300, 5); yw = (Xw[:, 0] > 0).astype(int)
-        for k in models:
-            make_model(k, 0).fit(Xw, yw).predict(Xw)
+        pools = [{k: v for k, v in pool.items() if k != "filepath"} for pool in threadpool_info()]
+        pools.sort(key=lambda pool: json.dumps(pool, sort_keys=True))
+        with experiment.start(desc, pools, args.models, git_info(), installed_versions=versions):
+            warm_up(args.models)
+            measure_models(args, experiment, X, y, desc["n_classes"])
+    print("Done ->", experiment.raw_path)
 
-        for r in range(args.repeats):
-            seed = args.seed + r
-            # same split for every model: 80/20 stratified, then stratified subsample of the train part
-            Xtr_full, Xte, ytr_full, yte = train_test_split(X, y, test_size=0.2,
-                                                            stratify=y, random_state=seed)
-            pre = build_preprocessor(X).fit(Xtr_full)       # preprocessing is NOT timed (same for all)
-            Xte_np = pre.transform(Xte)
-            for frac in fractions:
-                if frac < 1.0:
-                    Xs, _, ys, _ = train_test_split(Xtr_full, ytr_full, train_size=frac,
-                                                    stratify=ytr_full, random_state=seed)
-                else:
-                    Xs, ys = Xtr_full, ytr_full
-                Xs_np = pre.transform(Xs)
-                for key in models:
-                    if (key, frac, r) in done:
-                        continue
-                    model = make_model(key, seed)
-                    with Meter(args) as m_fit:
-                        model.fit(Xs_np, ys)
-                    with Meter(args) as m_inf:
-                        pred = model.predict(Xte_np)
-                    row = dict(
-                        model=key, fraction=frac, repeat=r, seed=seed,
-                        n_train=len(ys), n_test=len(yte), n_features_after_prep=Xs_np.shape[1],
-                        train_time_s=m_fit.time_s, infer_time_s=m_inf.time_s,
-                        infer_time_ms_per_sample=1000 * m_inf.time_s / len(yte),
-                        train_peak_ram_mb=m_fit.peak_abs_mb, train_ram_delta_mb=m_fit.peak_delta_mb,
-                        infer_peak_ram_mb=m_inf.peak_abs_mb, infer_ram_delta_mb=m_inf.peak_delta_mb,
-                        train_energy_est_j=m_fit.energy_est_j, infer_energy_est_j=m_inf.energy_est_j,
-                        train_energy_cc_j=m_fit.energy_cc_j, infer_energy_cc_j=m_inf.energy_cc_j,
-                        accuracy=accuracy_score(yte, pred),
-                        precision=precision_score(yte, pred, average=avg, zero_division=0),
-                        recall=recall_score(yte, pred, average=avg, zero_division=0),
-                        f1=f1_score(yte, pred, average=avg, zero_division=0),
-                    )
-                    if args.auc:
-                        try:
-                            if hasattr(model, "predict_proba") and desc["n_classes"] > 2:
-                                row["roc_auc"] = roc_auc_score(yte, model.predict_proba(Xte_np), multi_class="ovr")
-                            else:
-                                s = model.decision_function(Xte_np) if hasattr(model, "decision_function") \
-                                    else model.predict_proba(Xte_np)[:, 1]
-                                row["roc_auc"] = roc_auc_score(yte, s)
-                        except Exception:
-                            row["roc_auc"] = np.nan
-                    pd.DataFrame([row]).to_csv(raw_path, mode="a", index=False,
-                                               header=not os.path.exists(raw_path))
-                    print(f"rep {r} frac {frac:<4} {key:<4} fit {row['train_time_s']:.2f}s "
-                          f"pred {row['infer_time_s']:.2f}s f1 {row['f1']:.3f}", flush=True)
-    print("Done ->", raw_path)
+
+def warm_up(models):
+    # Warm up so that import / JIT / cache effects do not hit the first measurement.
+    Xw = np.random.RandomState(0).randn(300, 5)
+    yw = (Xw[:, 0] > 0).astype(int)
+    for k in models:
+        make_model(k, 0).fit(Xw, yw).predict(Xw)
+
+
+def measure_models(args, experiment, X, y, n_classes):
+    avg = "binary" if n_classes == 2 else "macro"
+    for r in range(args.repeats):
+        seed = args.seed + r
+        # same split for every model: 80/20 stratified, then stratified subsample of the train part
+        Xtr_full, Xte, ytr_full, yte = train_test_split(X, y, test_size=0.2,
+                                                        stratify=y, random_state=seed)
+        pre = build_preprocessor(X).fit(Xtr_full)       # preprocessing is NOT timed (same for all)
+        Xte_np = pre.transform(Xte)
+        for frac in args.fractions:
+            if frac < 1.0:
+                Xs, _, ys, _ = train_test_split(Xtr_full, ytr_full, train_size=frac,
+                                                stratify=ytr_full, random_state=seed)
+            else:
+                Xs, ys = Xtr_full, ytr_full
+            Xs_np = pre.transform(Xs)
+            for key in args.models:
+                if (key, frac, r) in experiment.done:
+                    continue
+                model = make_model(key, seed)
+                with Meter(args) as m_fit:
+                    model.fit(Xs_np, ys)
+                with Meter(args) as m_inf:
+                    pred = model.predict(Xte_np)
+                row = dict(
+                    model=key, fraction=frac, repeat=r, seed=seed,
+                    n_train=len(ys), n_test=len(yte), n_features_after_prep=Xs_np.shape[1],
+                    train_time_s=m_fit.time_s, infer_time_s=m_inf.time_s,
+                    infer_time_ms_per_sample=1000 * m_inf.time_s / len(yte),
+                    train_peak_ram_mb=m_fit.peak_abs_mb, train_ram_delta_mb=m_fit.peak_delta_mb,
+                    infer_peak_ram_mb=m_inf.peak_abs_mb, infer_ram_delta_mb=m_inf.peak_delta_mb,
+                    train_energy_est_j=m_fit.energy_est_j, infer_energy_est_j=m_inf.energy_est_j,
+                    train_energy_cc_j=m_fit.energy_cc_j, infer_energy_cc_j=m_inf.energy_cc_j,
+                    accuracy=accuracy_score(yte, pred),
+                    precision=precision_score(yte, pred, average=avg, zero_division=0),
+                    recall=recall_score(yte, pred, average=avg, zero_division=0),
+                    f1=f1_score(yte, pred, average=avg, zero_division=0),
+                )
+                if args.auc:
+                    try:
+                        if hasattr(model, "predict_proba") and n_classes > 2:
+                            row["roc_auc"] = roc_auc_score(yte, model.predict_proba(Xte_np), multi_class="ovr")
+                        else:
+                            s = model.decision_function(Xte_np) if hasattr(model, "decision_function") \
+                                else model.predict_proba(Xte_np)[:, 1]
+                            row["roc_auc"] = roc_auc_score(yte, s)
+                    except Exception:
+                        row["roc_auc"] = np.nan
+                experiment.append(row)
+                print(f"rep {r} frac {frac:<4} {key:<4} fit {row['train_time_s']:.2f}s "
+                      f"pred {row['infer_time_s']:.2f}s f1 {row['f1']:.3f}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ExperimentError, OSError) as exc:
+        raise SystemExit(f"benchmark.py: {exc}") from exc
