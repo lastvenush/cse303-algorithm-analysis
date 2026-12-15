@@ -1,0 +1,161 @@
+{
+  "schema_version": 1,
+  "profile_id": "dd73fe3274ad4b73b63edbb7a1980917",
+  "started_at_utc": "2026-12-15T13:37:58.649679+00:00",
+  "fit_origin": "reconstructed",
+  "row_count": 25,
+  "implementation_sha256": {
+    "profile_models.py": "a2cacf1974284f566092bcabac65cd56d877660eefd72df0591c4f8ea5e30d44",
+    "benchmark.py": "8a4fcc59effbf69276c170848dd58bf143e590663ec674b385bbef635acaa99b",
+    "benchmark_run.py": "29d223c279841e66baae4049e5edd0aa8d74bd6cf3d24f353b28cf8084d7af41"
+  },
+  "dataset": {
+    "name": "adult",
+    "openml_id": 1590,
+    "n_samples": 48842,
+    "n_features": 14,
+    "n_classes": 2,
+    "class_balance": [
+      37155,
+      11687
+    ],
+    "target_mapping": {
+      "<=50K": 0,
+      ">50K": 1
+    },
+    "data_fingerprint_sha256": "380c89b719932dfb23d634ea32acf208d9515f29ddc37137ac21ea4605d48738"
+  },
+  "configuration": {
+    "dataset": "adult",
+    "models": [
+      "lr",
+      "knn",
+      "dt",
+      "rf",
+      "svm"
+    ],
+    "model_configurations": {
+      "lr": {
+        "C": 1.0,
+        "class_weight": null,
+        "dual": false,
+        "fit_intercept": true,
+        "intercept_scaling": 1,
+        "l1_ratio": 0.0,
+        "max_iter": 1000,
+        "n_jobs": null,
+        "penalty": "deprecated",
+        "random_state": 42,
+        "solver": "lbfgs",
+        "tol": 0.0001,
+        "verbose": 0,
+        "warm_start": false
+      },
+      "knn": {
+        "algorithm": "auto",
+        "leaf_size": 30,
+        "metric": "minkowski",
+        "metric_params": null,
+        "n_jobs": null,
+        "n_neighbors": 5,
+        "p": 2,
+        "weights": "uniform"
+      },
+      "dt": {
+        "ccp_alpha": 0.0,
+        "class_weight": null,
+        "criterion": "gini",
+        "max_depth": null,
+        "max_features": null,
+        "max_leaf_nodes": null,
+        "min_impurity_decrease": 0.0,
+        "min_samples_leaf": 1,
+        "min_samples_split": 2,
+        "min_weight_fraction_leaf": 0.0,
+        "monotonic_cst": null,
+        "random_state": 42,
+        "splitter": "best"
+      },
+      "rf": {
+        "bootstrap": true,
+        "ccp_alpha": 0.0,
+        "class_weight": null,
+        "criterion": "gini",
+        "max_depth": null,
+        "max_features": "sqrt",
+        "max_leaf_nodes": null,
+        "max_samples": null,
+        "min_impurity_decrease": 0.0,
+        "min_samples_leaf": 1,
+        "min_samples_split": 2,
+        "min_weight_fraction_leaf": 0.0,
+        "monotonic_cst": null,
+        "n_estimators": 100,
+        "n_jobs": 1,
+        "oob_score": false,
+        "random_state": 42,
+        "verbose": 0,
+        "warm_start": false
+      },
+      "svm": {
+        "C": 1.0,
+        "break_ties": false,
+        "cache_size": 200,
+        "class_weight": null,
+        "coef0": 0.0,
+        "decision_function_shape": "ovr",
+        "degree": 3,
+        "gamma": "scale",
+        "kernel": "rbf",
+        "max_iter": -1,
+        "probability": false,
+        "random_state": 42,
+        "shrinking": true,
+        "tol": 0.001,
+        "verbose": false
+      }
+    },
+    "fractions": [
+      1.0
+    ],
+    "base_seed": 42,
+    "repeats": 5,
+    "seed_policy": "base_seed + zero-based repeat",
+    "test_size": 0.2,
+    "stratified": true,
+    "preprocessing_fit_on": "full training partition before subsampling, once per repeat",
+    "threads": 1
+  },
+  "environment": {
+    "os": "macOS-27.3-arm64-arm-64bit-Mach-O",
+    "architecture": "arm64",
+    "cpu": "arm",
+    "logical_cores": 8,
+    "python": "3.13.7",
+    "dependency_versions": {
+      "numpy": "2.4.2",
+      "pandas": "2.3.3",
+      "scikit-learn": "1.8.0",
+      "psutil": "7.2.2",
+      "threadpoolctl": "3.8.0",
+      "scipy": "1.18.1",
+      "joblib": "1.6.0",
+      "codecarbon": "3.3.3",
+      "matplotlib": "3.11.2",
+      "jinja2": "3.1.6"
+    },
+    "threadpools": [
+      {
+        "user_api": "openmp",
+        "internal_api": "openmp",
+        "num_threads": 1,
+        "prefix": "libomp",
+        "version": null
+      }
+    ]
+  },
+  "git": {
+    "commit": "17250a24fe9084929d8b54502ac9c7061b5d6167",
+    "dirty": false
+  }
+}
