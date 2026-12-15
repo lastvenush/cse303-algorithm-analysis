@@ -4,3 +4,5 @@ scikit-learn>=1.2
 psutil
 matplotlib
 codecarbon
+threadpoolctl
+Jinja2
