@@ -1,0 +1,12 @@
+% Theoretical time and space complexity of the five classifiers
+\begin{tabular}{lllllll}
+\toprule
+Model & Training time & Inference time & Model memory & Training memory & Expected k train & Expected k infer \\
+\midrule
+LR & O(I · n · d) & O(m · d) & O(d) & O(n · d) data + O(d) state & ≈ 1 (if I roughly constant) & ≈ 0 \\
+KNN & O(n · d) (stores data; brute force) & O(m · n · d) & O(n · d) & O(n · d) & ≤ 1 (copy only) & ≈ 1 \\
+DT & O(d · n log n) balanced; up to O(d · n²) degenerate & O(m · h), h = O(log n)…O(n) & O(nodes) ≤ O(n) & O(n · d) & ≈ 1.11 (n log n) & ≈ 0 (log n) \\
+RF & O(T · √d · n log n) & O(m · T · h) & O(T · nodes) & O(n · d) + O(T · nodes) & ≈ 1.11 (n log n) & ≈ 0 (log n) \\
+SVM & O(n² · d) … O(n³ · d) (SMO) & O(m · n\_sv · d) & O(n\_sv · d) & O(n · d) + kernel cache (≤ 200 MB) & 2 … 3 & ≈ 1 (n\_sv grows with n) \\
+\bottomrule
+\end{tabular}

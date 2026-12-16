@@ -1,0 +1,12 @@
+% Expected vs. measured scaling exponents (time ~ n^k)
+\begin{tabular}{lllllll}
+\toprule
+Model & Expected k train & Expected k infer & k train time (mean) & k train time (median) & k infer time (mean) & k infer time (median) \\
+\midrule
+LR & ≈ 1 (if I roughly constant) & ≈ 0 & 1.14 & 1.12 & 0.02 & 0.01 \\
+KNN & ≤ 1 (copy only) & ≈ 1 & 0.63 & 0.64 & 0.67 & 0.98 \\
+DT & ≈ 1.11 (n log n) & ≈ 0 (log n) & 1.21 & 1.21 & 0.08 & 0.08 \\
+RF & ≈ 1.11 (n log n) & ≈ 0 (log n) & 0.98 & 1.0 & 0.26 & 0.25 \\
+SVM & 2 … 3 & ≈ 1 (n\_sv grows with n) & 2.33 & 2.33 & 0.95 & 0.95 \\
+\bottomrule
+\end{tabular}

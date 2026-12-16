@@ -1,0 +1,12 @@
+% Training and inference cost at n = 39,073 (mean ± std, 5 repeats)
+\begin{tabular}{lllllllll}
+\toprule
+Model & Train time (s) & Infer time (s) & Train peak RSS (MiB) & Train RSS increase (MiB) & Infer peak RSS (MiB) & Infer RSS increase (MiB) & Train energy est. (J) & Infer energy est. (J) \\
+\midrule
+LR & 0.295 $\pm$ 0.027 & 0.001 $\pm$ 0.000 & 252.4 $\pm$ 20.4 & 0.2 $\pm$ 0.2 & 252.4 $\pm$ 20.4 & 0.1 $\pm$ 0.0 & 2.15 $\pm$ 0.17 & 0.01 $\pm$ 0.01 \\
+KNN & 0.004 $\pm$ 0.000 & 2.254 $\pm$ 0.028 & 252.9 $\pm$ 20.2 & 0.5 $\pm$ 0.3 & 254.2 $\pm$ 19.6 & 1.4 $\pm$ 0.7 & 0.03 $\pm$ 0.02 & 16.40 $\pm$ 0.24 \\
+DT & 0.331 $\pm$ 0.005 & 0.003 $\pm$ 0.000 & 271.2 $\pm$ 19.4 & 17.1 $\pm$ 0.3 & 255.3 $\pm$ 19.4 & 0.1 $\pm$ 0.0 & 2.41 $\pm$ 0.03 & 0.03 $\pm$ 0.02 \\
+RF & 3.160 $\pm$ 0.027 & 0.147 $\pm$ 0.005 & 372.2 $\pm$ 13.1 & 117.7 $\pm$ 11.0 & 360.6 $\pm$ 13.3 & 4.0 $\pm$ 0.0 & 22.97 $\pm$ 0.23 & 1.07 $\pm$ 0.04 \\
+SVM & 43.515 $\pm$ 2.162 & 8.232 $\pm$ 0.319 & 494.8 $\pm$ 1.7 & 243.7 $\pm$ 2.7 & 262.6 $\pm$ 2.4 & 0.6 $\pm$ 0.2 & 316.95 $\pm$ 15.58 & 59.89 $\pm$ 2.25 \\
+\bottomrule
+\end{tabular}
