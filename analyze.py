@@ -4,7 +4,7 @@ Reads the archive read-only and writes every table and figure to a separate outp
 directory (default: analysis_outputs/). Produces:
   * mean / std / median summaries per (model, training fraction)
   * performance tables (Accuracy, Precision, Recall, F1)
-  * cost tables (time, peak RSS, estimated energy) for training and inference
+  * cost tables (time, peak RSS, energy from the selected source) for training and inference
   * empirical scaling exponents (metric ~ n^k) from means and from medians
   * a mean-vs-median check of the KNN inference outlier
   * theoretical complexity vs. measured exponents
@@ -37,8 +37,20 @@ ap.add_argument("--profiles", default=os.path.join("profiles", "adult-full-macos
                 help="structural profiling CSV produced by profile_models.py")
 args = ap.parse_args()
 
-if os.path.realpath(args.out) == os.path.realpath(args.dir):
-    ap.error("--out must differ from --dir so that the archived results are never overwritten")
+REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def is_within(path, parent):
+    """True if path is parent itself or lies anywhere below it (symlinks resolved)."""
+    path, parent = os.path.realpath(path), os.path.realpath(parent)
+    return os.path.commonpath([path, parent]) == parent
+
+
+# Never write into the archived results (results/ and all of its subdirectories) or into the input folder.
+for protected, why in [(os.path.join(REPO_ROOT, "results"), "the archived results/ folder"),
+                       (args.dir, "the input folder given by --dir")]:
+    if is_within(args.out, protected):
+        ap.error(f"--out {args.out!r} lies inside {why}; choose a separate output folder such as analysis_outputs/")
 os.makedirs(args.out, exist_ok=True)
 FIG_DIR = os.path.join(args.out, "figures")
 TAB_DIR = os.path.join(args.out, "tables")
@@ -48,7 +60,10 @@ os.makedirs(TAB_DIR, exist_ok=True)
 df = pd.read_csv(os.path.join(args.dir, "raw_results.csv"))
 df["train_energy_j"] = df[f"train_energy_{args.energy}_j"]
 df["infer_energy_j"] = df[f"infer_energy_{args.energy}_j"]
-print("Energy source:", "CPU-time-based estimate" if args.energy == "est" else "CodeCarbon")
+# Labels follow the selected energy source so that tables and figures never mislabel CodeCarbon output.
+E_TAG = "est." if args.energy == "est" else "CodeCarbon"          # short tag for table columns
+E_NAME = "Estimated" if args.energy == "est" else "CodeCarbon"    # prefix for axis labels
+print("Energy source:", "CPU-time-based estimate" if args.energy == "est" else "CodeCarbon tracker output")
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -105,8 +120,8 @@ write_table(pd.DataFrame([{
     "Train time (s)": pm(r.train_time_s_mean, r.train_time_s_std, 2),
     "Infer time (s)": pm(r.infer_time_s_mean, r.infer_time_s_std, 3),
     "Train RAM increase (MiB)": pm(r.train_ram_delta_mb_mean, r.train_ram_delta_mb_std, 1),
-    "Train energy est. (J)": pm(r.train_energy_j_mean, r.train_energy_j_std, 1),
-    "Infer energy est. (J)": pm(r.infer_energy_j_mean, r.infer_energy_j_std, 1),
+    f"Train energy {E_TAG} (J)": pm(r.train_energy_j_mean, r.train_energy_j_std, 1),
+    f"Infer energy {E_TAG} (J)": pm(r.infer_energy_j_mean, r.infer_energy_j_std, 1),
     "Accuracy": pm(r.accuracy_mean, r.accuracy_std),
     "F1": pm(r.f1_mean, r.f1_std)} for r in full.itertuples()]), "table_full_size")
 
@@ -121,7 +136,7 @@ write_table(pd.DataFrame([{"Model": LABELS[r.model], "Fraction": f"{r.fraction:.
                           for r in summ.itertuples()]),
             "table_performance_all_fractions", "Classification performance per training size (mean ± std)")
 
-# ---- cost tables: time, peak RSS (MiB), estimated energy ----
+# ---- cost tables: time, peak RSS (MiB), energy (selected source) ----
 def cost_row(r):
     return {"Model": LABELS[r.model],
             "Train time (s)": pm(r.train_time_s_mean, r.train_time_s_std, 3),
@@ -130,8 +145,8 @@ def cost_row(r):
             "Train RSS increase (MiB)": pm(r.train_ram_delta_mb_mean, r.train_ram_delta_mb_std, 1),
             "Infer peak RSS (MiB)": pm(r.infer_peak_ram_mb_mean, r.infer_peak_ram_mb_std, 1),
             "Infer RSS increase (MiB)": pm(r.infer_ram_delta_mb_mean, r.infer_ram_delta_mb_std, 1),
-            "Train energy est. (J)": pm(r.train_energy_j_mean, r.train_energy_j_std, 2),
-            "Infer energy est. (J)": pm(r.infer_energy_j_mean, r.infer_energy_j_std, 2)}
+            f"Train energy {E_TAG} (J)": pm(r.train_energy_j_mean, r.train_energy_j_std, 2),
+            f"Infer energy {E_TAG} (J)": pm(r.infer_energy_j_mean, r.infer_energy_j_std, 2)}
 
 write_table(pd.DataFrame([cost_row(r) for r in full.itertuples()]),
             "table_cost_full_size", "Training and inference cost at n = 39,073 (mean ± std, 5 repeats)")
@@ -191,7 +206,7 @@ print("\nLargest mean/median ratios:\n",
       robust.sort_values("Mean / median", ascending=False).head(5).to_string(index=False))
 
 # ---- theoretical complexity vs measured exponents ----
-# n = training samples, d = features after preprocessing (105), m = test samples (9,769),
+# n = training samples, d = features after preprocessing (104–105 depending on the split), m = test samples (9,769),
 # T = trees (100), I = optimiser iterations, n_sv = support vectors, h = tree depth.
 n_lo, n_hi = summ.n_train.min(), summ.n_train.max()
 k_nlogn = 1 + np.log(np.log(n_hi) / np.log(n_lo)) / np.log(n_hi / n_lo)   # effective k of n log n here
@@ -251,12 +266,30 @@ if os.path.exists(args.profiles):
                 "Model size / structural indicators at n = 39,073 (reconstructed fits, macOS profiling run)")
 
     # Configuration alignment with the archive (same keys and dimensions; not proof of identical fits).
-    arch = df[(df.fraction == 1.0)][["model", "seed", "n_train", "n_features_after_prep"]]
-    j = prof.merge(arch, on=["model", "seed"], suffixes=("_profile", "_archive"))
+    keys = ["model", "fraction", "repeat", "seed"]
+    dims = ["n_train", "n_features_after_prep"]
+    arch = df[df.fraction == 1.0][keys + dims]
+    expected = len(MODELS) * df.seed.nunique()          # 5 models x 5 seeds = 25 full-size fits
+    for name, frame in [("profile", prof), ("archive", arch)]:
+        dup = frame[frame.duplicated(keys, keep=False)]
+        if len(dup):
+            raise SystemExit(f"Duplicate {name} records for keys {keys}:\n{dup[keys].to_string(index=False)}")
+        if len(frame) != expected:
+            raise SystemExit(f"Expected {expected} full-size {name} records, found {len(frame)}")
+    j = prof[keys + dims].merge(arch, on=keys, how="outer", suffixes=("_profile", "_archive"),
+                                validate="one_to_one", indicator=True)
+    missing = j[j["_merge"] != "both"]
+    if len(missing):
+        raise SystemExit("Profile and archive records do not match one to one:\n"
+                         + missing[keys + ["_merge"]].to_string(index=False))
+    for col in dims:
+        bad = j[j[f"{col}_profile"] != j[f"{col}_archive"]]
+        if len(bad):
+            raise SystemExit(f"{col} differs between profile and archive:\n"
+                             + bad[keys + [f"{col}_profile", f"{col}_archive"]].to_string(index=False))
     align = pd.DataFrame([{
-        "rows matched": len(j), "profile rows": len(prof),
-        "n_train equal": bool((j.n_train_profile == j.n_train_archive).all()),
-        "n_features equal": bool((j.n_features_after_prep_profile == j.n_features_after_prep_archive).all())}])
+        "join keys": ", ".join(keys), "rows matched": len(j), "expected rows": expected,
+        "n_train equal": True, "n_features_after_prep equal": True}])
     align.to_csv(os.path.join(TAB_DIR, "profile_archive_alignment.csv"), index=False)
     print("\nProfile/archive alignment:\n", align.to_string(index=False))
 else:
@@ -284,8 +317,8 @@ scaling_plot("train_peak_ram_mb", "Peak RSS during fit (MiB)", "fig_train_peak_r
 scaling_plot("train_ram_delta_mb", "RSS increase during fit (MiB)", "fig_train_ram", logy=False)
 scaling_plot("infer_peak_ram_mb", "Peak RSS during predict (MiB)", "fig_infer_peak_ram", logy=False)
 scaling_plot("infer_ram_delta_mb", "RSS increase during predict (MiB)", "fig_infer_ram", logy=False)
-scaling_plot("train_energy_j", "Estimated training energy (J)", "fig_train_energy")
-scaling_plot("infer_energy_j", "Estimated inference energy (J)", "fig_infer_energy")
+scaling_plot("train_energy_j", f"{E_NAME} training energy (J)", "fig_train_energy")
+scaling_plot("infer_energy_j", f"{E_NAME} inference energy (J)", "fig_infer_energy")
 scaling_plot("accuracy", "Accuracy", "fig_accuracy", logy=False)
 scaling_plot("precision", "Precision", "fig_precision", logy=False)
 scaling_plot("recall", "Recall", "fig_recall", logy=False)
@@ -304,9 +337,9 @@ save_fig("fig_knn_infer_mean_vs_median")
 
 # ---- performance-cost trade-off at full size ----
 tradeoffs = [("train_time_s", "Training time (s)", "fig_tradeoff_time", True),
-             ("train_energy_j", "Estimated training energy (J)", "fig_tradeoff_energy", True),
+             ("train_energy_j", f"{E_NAME} training energy (J)", "fig_tradeoff_energy", True),
              ("infer_time_s", "Inference time (s)", "fig_tradeoff_infer_time", True),
-             ("infer_energy_j", "Estimated inference energy (J)", "fig_tradeoff_infer_energy", True),
+             ("infer_energy_j", f"{E_NAME} inference energy (J)", "fig_tradeoff_infer_energy", True),
              ("train_peak_ram_mb", "Peak RSS during fit (MiB)", "fig_tradeoff_train_peak_ram", False)]
 for xcol, xl, fname, logx in tradeoffs:
     plt.figure(figsize=(4.2, 3.2))
@@ -323,7 +356,7 @@ for xcol, xl, fname, logx in tradeoffs:
 # Combined training + inference cost vs F1 (one panel per cost dimension)
 fig, axes = plt.subplots(1, 3, figsize=(10, 3.2), sharey=True)
 for ax, (tcol, icol, xl) in zip(axes, [("train_time_s", "infer_time_s", "Time (s)"),
-                                       ("train_energy_j", "infer_energy_j", "Estimated energy (J)"),
+                                       ("train_energy_j", "infer_energy_j", f"{E_NAME} energy (J)"),
                                        ("train_peak_ram_mb", "infer_peak_ram_mb", "Peak RSS (MiB)")]):
     for r in full.itertuples():
         ax.scatter(getattr(r, f"{tcol}_mean"), r.f1_mean, marker="o", color=COLORS[r.model])
