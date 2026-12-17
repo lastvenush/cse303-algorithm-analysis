@@ -1,0 +1,15 @@
+Model,Structural indicator,Mean ± std,Per training sample,Repeats
+LR,Fitted coefficients + intercept,105.8 ± 0.4,–,5
+KNN,Stored training samples,39073 ± 0,1.000,5
+KNN,Stored feature values (n × d),4094850.4 ± 17474.0,104.800,5
+DT,Nodes,11377.4 ± 96.4,0.291,5
+DT,Leaves,5689.2 ± 48.2,0.146,5
+DT,Max depth,59.0 ± 10.5,–,5
+RF,Trees,100 ± 0,–,5
+RF,Total nodes,1350280.4 ± 4429.4,34.558,5
+RF,Total leaves,675190.2 ± 2214.7,17.280,5
+RF,Mean tree depth,59.0 ± 0.9,–,5
+RF,Max tree depth,75.0 ± 5.4,–,5
+SVM,Support vectors,13162.0 ± 86.3,0.337,5
+SVM,Stored support-vector values (n_sv × d),1379407.8 ± 14800.7,35.303,5
+SVM,Dual coefficients,13162.0 ± 86.3,0.337,5

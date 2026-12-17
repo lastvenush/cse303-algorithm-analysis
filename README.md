@@ -133,11 +133,24 @@ rows has therefore not been independently verified. The benchmark rejects
 writes into `results/` and any nonempty legacy output directory without a
 compatible manifest.
 
-To reproduce the CPU-time-based energy series in the archived analysis, use
-`python analyze.py --energy est` in a checkout with a disposable copy of the
-archive. The analyzer writes to its input directory. To work on a copy from
-the main checkout, copy `results/` to a separate directory and run
-`python analyze.py --dir <copy> --energy est`.
+To analyse the archive, run the analyzer from the repository root.
+
+```sh
+python analyze.py
+```
+
+The analyzer reads `results/raw_results.csv` and
+`profiles/adult-full-macos/model_profiles.csv` without modifying them. By
+default it writes all tables and figures to `analysis_outputs/` and uses the
+CPU-time-based energy estimate (`--energy est`), which is the energy source
+used in the report. `--energy cc` selects the archived CodeCarbon tracker
+output instead, and table and figure labels follow the selected source.
+`--dir` selects another input directory and `--out` another output
+directory. The analyzer refuses any output directory inside `results/` or
+inside the input directory. It also stops if the full-size profile records
+do not match the archive one to one on model, fraction, repeat and seed, or
+if their training size or feature count differs.
+[Analysis outputs](analysis_outputs/README.md)
 
 ## Structural profiling on Windows
 
